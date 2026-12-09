@@ -30,21 +30,21 @@ const services: Service[] = [
     title: "Web Development",
     desc: "Building performant web applications with React, Next.js and Node.js, from idea to production.",
     Figure: WebFigure,
-    figureLabel: "A web page seen through an X-ray lens that reveals the markup it is built from",
+    figureLabel: "A line-drawn globe wrapped in turning orbit rings, with a satellite riding one of them",
   },
   {
     num: "02",
     title: "Software Engineering",
     desc: "Architecting clean, structured software with C#, C++, Java and .NET using OOP and MVVM patterns.",
     Figure: SoftwareFigure,
-    figureLabel: "Gears you crank with the pointer, turning raw blocks of code into compiled ones",
+    figureLabel: "A field of columns, tallest at the centre, rising under the pointer",
   },
   {
     num: "03",
     title: "UI / UX Design",
     desc: "Designing intuitive interfaces and seamless user experiences that look great and convert.",
     Figure: UiFigure,
-    figureLabel: "A phone that tilts toward the pointer while its interface lifts off the screen like a hologram",
+    figureLabel: "A cube of 27 blocks that turns and opens into its separate blocks as the pointer moves",
   },
 ];
 
@@ -85,7 +85,7 @@ export default function Services() {
           {services.map((service, index) => (
             <motion.article
               key={service.num}
-              className="relative flex min-h-[300px] flex-col justify-between border-t border-[#eeeeeb]/15 py-8 first:border-t-0 sm:min-h-0 sm:border-0 sm:border-r sm:border-[#eeeeeb]/12 sm:bg-transparent sm:px-10 sm:py-10 lg:px-16"
+              className="relative flex min-h-[300px] flex-col border-t border-[#eeeeeb]/15 py-8 first:border-t-0 sm:min-h-0 sm:border-0 sm:border-r sm:border-[#eeeeeb]/12 sm:bg-transparent sm:px-10 sm:py-10 lg:px-16"
               initial={{ opacity: 0, y: 34 }}
               whileInView={{ opacity: 1, y: 0 }}
               viewport={{ once: true, margin: "-80px" }}
@@ -96,13 +96,15 @@ export default function Services() {
                   {service.num}
                 </span>
 
-                {/* Bleeds into the column padding so the drawing gets the whole column */}
-                <div className="mt-4 max-w-[420px] sm:-mx-10 sm:mt-6 lg:-mx-16" style={FIGURE_THEME}>
+                {/* Same box in every column, flush with the text, so the
+                    three drawings and the titles below them line up */}
+                <div className="mt-6 w-full max-w-[420px] sm:mt-8" style={FIGURE_THEME}>
                   <service.Figure label={service.figureLabel} className="w-full" />
                 </div>
               </div>
 
-              <div>
+              {/* Fixed gap under the drawing: titles share a baseline whatever the description length */}
+              <div className="mt-8 sm:mt-10">
                 <h3 className="text-[clamp(24px,7vw,34px)] font-medium leading-none tracking-[-0.04em] sm:text-[clamp(22px,2.1vw,34px)] sm:font-semibold sm:tracking-normal">
                   {service.title}
                 </h3>
