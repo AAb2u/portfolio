@@ -21,8 +21,8 @@ const projects = [
     desc: "Digital agency — design, development & strategy",
     tags: "Web Design, Next.js, Vercel",
     year: "/25",
-    href: "https://alina-web-site-six.vercel.app",
-    image: "/api/screenshot?url=https://alina-web-site-six.vercel.app",
+    href: "https://www.alinaagency.com",
+    image: "/api/screenshot?url=https://www.alinaagency.com",
   },
   {
     name: "PV Solution",
