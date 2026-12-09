@@ -27,7 +27,7 @@ export default function RootLayout({
   return (
     <html lang="en" className={`${inter.variable} h-full antialiased`} suppressHydrationWarning>
       <head>
-        <link rel="preload" href="/projects/EasySave.png" as="image" />
+        <link rel="preload" href="/projects/PcProMax.png" as="image" />
         <link rel="preload" href="/projects/portfolio.png" as="image" />
       </head>
       {/* clip, not hidden: a hidden body turns into a scroll container when <html>
