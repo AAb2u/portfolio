@@ -11,7 +11,7 @@ export default function Loader() {
     const unlock = lockScroll();
 
     const ASSETS = [
-      "/projects/EasySave.png",
+      "/projects/PcProMax.png",
       "/projects/portfolio.png",
     ];
 

@@ -9,12 +9,12 @@ const COLLAPSE_BZ = "cubic-bezier(0.36, 0, 0.66, 0)";
 
 const projects = [
   {
-    name: "EasySave",
-    desc: ".NET backup program",
-    tags: "C#, .NET, Software Engineering",
+    name: "PC Pro Max",
+    desc: "Gaming PC store with an interactive 3D showcase",
+    tags: "E-commerce, Next.js, Three.js",
     year: "/26",
-    href: "https://github.com/RamiMohamed12/EasySave-Groupe1",
-    image: "/projects/EasySave.png",
+    href: "https://pc-pro-max.vercel.app/",
+    image: "/projects/PcProMax.png",
   },
   {
     name: "Alina",
