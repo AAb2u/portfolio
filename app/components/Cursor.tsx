@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 
 type Mode = "default" | "hover" | "text" | "view" | "social" | "brand";
 type Social = "linkedin" | "github" | "instagram";
@@ -7,9 +7,9 @@ type Social = "linkedin" | "github" | "instagram";
 // Previews shown in the bubble the cursor turns into over the hero socials
 // Heights follow each capture's aspect ratio so nothing gets cropped
 const SOCIALS: Record<Social, { image: string; height: number }> = {
-  linkedin:  { image: "/socials/linkedin.png",  height: 262 },
-  github:    { image: "/socials/github.png",    height: 244 },
-  instagram: { image: "/socials/instagram.png", height: 156 },
+  linkedin:  { image: "/socials/linkedin.webp",  height: 262 },
+  github:    { image: "/socials/github.webp",    height: 244 },
+  instagram: { image: "/socials/instagram.webp", height: 156 },
 };
 
 const BUBBLE_W = 420;
@@ -18,15 +18,33 @@ const TEXT_TAGS = new Set([
   "p","h1","h2","h3","h4","h5","h6","span","li","label","em","strong","blockquote",
 ]);
 
+// The dot is one 88px circle scaled down, so growing it never touches layout
+const BALL = 88;
+// How fast the dot closes in on the pointer (per second): high enough not to
+// feel late, low enough to stay soft
+const FOLLOW = 18;
+
+// Out of sight until the pointer first moves
+const OFFSCREEN = "translate3d(-200px, -200px, 0)";
+
+const HOVER_QUERY = "(hover: hover) and (pointer: fine)";
+const subscribeHover = (cb: () => void) => {
+  const q = window.matchMedia(HOVER_QUERY);
+  q.addEventListener("change", cb);
+  return () => q.removeEventListener("change", cb);
+};
+
+// Touch screens have no pointer to follow: nothing is mounted there
 export default function Cursor() {
+  const canHover = useSyncExternalStore(subscribeHover, () => window.matchMedia(HOVER_QUERY).matches, () => false);
+  return canHover ? <CursorDot /> : null;
+}
+
+function CursorDot() {
   const wrapRef       = useRef<HTMLDivElement>(null);
   const labelWrapRef  = useRef<HTMLDivElement>(null);
-  const ballRef       = useRef<HTMLDivElement>(null);
-  const viewPulseRef  = useRef<HTMLDivElement>(null);
-  const hoverPulseRef = useRef<HTMLDivElement>(null);
   const rawPos        = useRef({ x: -200, y: -200 });
   const lerpPos       = useRef({ x: -200, y: -200 });
-  const raf           = useRef<number>(0);
   const bubbleWrapRef = useRef<HTMLDivElement>(null);
   const pillWrapRef   = useRef<HTMLDivElement>(null);
   const modeRef       = useRef<Mode>("default");
@@ -40,8 +58,39 @@ export default function Cursor() {
   useEffect(() => { modeRef.current = mode; }, [mode]);
 
   useEffect(() => {
+    let raf = 0;
+    let last = 0;
+    let seen = false;
+
+    // Runs only while the dot is catching up, then stops
+    const loop = (now: number) => {
+      const dt = Math.min((now - last) / 1000, 0.05);
+      last = now;
+      const k = 1 - Math.exp(-dt * FOLLOW);
+      const p = lerpPos.current;
+      const dx = rawPos.current.x - p.x;
+      const dy = rawPos.current.y - p.y;
+      const settled = Math.abs(dx) < 0.1 && Math.abs(dy) < 0.1;
+      p.x = settled ? rawPos.current.x : p.x + dx * k;
+      p.y = settled ? rawPos.current.y : p.y + dy * k;
+
+      const tf = `translate3d(${p.x}px, ${p.y}px, 0)`;
+      for (const ref of [wrapRef, labelWrapRef, bubbleWrapRef, pillWrapRef]) {
+        if (ref.current) ref.current.style.transform = tf;
+      }
+      raf = settled ? 0 : requestAnimationFrame(loop);
+    };
+
     const move = (e: MouseEvent) => {
       rawPos.current = { x: e.clientX, y: e.clientY };
+      if (!seen) {
+        // First sighting: appear there instead of flying in from the corner
+        seen = true;
+        lerpPos.current = { ...rawPos.current };
+      }
+      if (raf) return;
+      last = performance.now() - 1000 / 60;
+      raf = requestAnimationFrame(loop);
     };
 
     const over = (e: MouseEvent) => {
@@ -65,32 +114,30 @@ export default function Cursor() {
       else                                              setMode("default");
     };
 
-    const out = () => setMode("default");
-
-    const loop = () => {
-      lerpPos.current.x += (rawPos.current.x - lerpPos.current.x) * 0.15;
-      lerpPos.current.y += (rawPos.current.y - lerpPos.current.y) * 0.15;
-
-      const tf = `translate(${lerpPos.current.x}px, ${lerpPos.current.y}px)`;
-      if (wrapRef.current)      wrapRef.current.style.transform      = tf;
-      if (labelWrapRef.current) labelWrapRef.current.style.transform = tf;
-      if (bubbleWrapRef.current) bubbleWrapRef.current.style.transform = tf;
-      if (pillWrapRef.current)   pillWrapRef.current.style.transform   = tf;
-
-      raf.current = requestAnimationFrame(loop);
+    // Only when the pointer leaves the page: moving between elements is
+    // already covered by `over`
+    const out = (e: MouseEvent) => {
+      if (!e.relatedTarget) setMode("default");
     };
 
     window.addEventListener("mousemove", move);
     window.addEventListener("mouseover", over);
     window.addEventListener("mouseout",  out);
-    raf.current = requestAnimationFrame(loop);
 
     return () => {
       window.removeEventListener("mousemove", move);
       window.removeEventListener("mouseover", over);
       window.removeEventListener("mouseout",  out);
-      cancelAnimationFrame(raf.current);
+      cancelAnimationFrame(raf);
     };
+  }, []);
+
+  // Fetch the previews once the page has gone quiet, so the first hover is instant
+  useEffect(() => {
+    const id = window.setTimeout(() => {
+      for (const { image } of Object.values(SOCIALS)) new Image().src = image;
+    }, 4000);
+    return () => window.clearTimeout(id);
   }, []);
 
   const size = mode === "social" || mode === "brand" ? 0 : mode === "view" ? 88 : mode === "hover" ? 40 : mode === "text" ? 60 : 12;
@@ -115,11 +162,10 @@ export default function Cursor() {
       <div
         ref={wrapRef}
         className="fixed top-0 left-0 z-[9999] pointer-events-none"
-        style={{ mixBlendMode: "difference" }}
+        style={{ mixBlendMode: "difference", willChange: "transform", transform: OFFSCREEN }}
       >
         {/* Pulse ring — view */}
         <div
-          ref={viewPulseRef}
           style={{
             position:     "absolute",
             width:         88,
@@ -136,7 +182,6 @@ export default function Cursor() {
 
         {/* Pulse ring — hover */}
         <div
-          ref={hoverPulseRef}
           style={{
             position:     "absolute",
             width:         40,
@@ -153,20 +198,16 @@ export default function Cursor() {
 
         {/* Main ball — always white, difference blend inverts background */}
         <div
-          ref={ballRef}
           style={{
             position:        "absolute",
-            width:            size,
-            height:           size,
-            top:             -size / 2,
-            left:            -size / 2,
+            width:            BALL,
+            height:           BALL,
+            top:             -BALL / 2,
+            left:            -BALL / 2,
             borderRadius:    "50%",
             backgroundColor: "#ffffff",
-            transition:
-              "width 0.4s cubic-bezier(0.34,1,0.64,1)," +
-              "height 0.4s cubic-bezier(0.34,1,0.64,1)," +
-              "top 0.4s cubic-bezier(0.34,1,0.64,1)," +
-              "left 0.4s cubic-bezier(0.34,1,0.64,1)",
+            transform:       `scale(${size / BALL})`,
+            transition:      "transform 0.4s cubic-bezier(0.34,1,0.64,1)",
           }}
         />
       </div>
@@ -180,6 +221,7 @@ export default function Cursor() {
           height:         88,
           marginTop:     -44,
           marginLeft:    -44,
+          transform:      OFFSCREEN,
           display:        "flex",
           alignItems:     "center",
           justifyContent: "center",
@@ -203,7 +245,7 @@ export default function Cursor() {
       <div
         ref={bubbleWrapRef}
         className="fixed top-0 left-0 z-[9999] pointer-events-none"
-        style={{ width: 0, height: 0 }}
+        style={{ width: 0, height: 0, transform: OFFSCREEN }}
       >
         <div
           style={{
@@ -232,7 +274,7 @@ export default function Cursor() {
       <div
         ref={pillWrapRef}
         className="fixed top-0 left-0 z-[9999] pointer-events-none"
-        style={{ width: 0, height: 0 }}
+        style={{ width: 0, height: 0, transform: OFFSCREEN }}
       >
         <div
           style={{
