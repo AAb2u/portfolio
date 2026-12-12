@@ -12,21 +12,26 @@ export default function ProcessContactReveal() {
   // mobile toolbars). That many px are added after the reveal so Contact can
   // scroll normally until its footer is fully visible.
   const [extra, setExtra] = useState(0);
-  const extraRef = useRef(0);
+  // Scrollable length of the track and of its 500vh part, measured on resize so
+  // scrolling never has to read layout
+  const sizes = useRef({ track: 0, base: 0 });
 
   useEffect(() => {
     const el = contactRef.current;
-    if (!el) return;
+    const wrapper = wrapperRef.current;
+    if (!el || !wrapper) return;
     const measure = () => {
       const h = el.offsetHeight;
       const next = Math.max(0, Math.ceil(h - window.innerHeight));
-      extraRef.current = next;
+      const track = wrapper.offsetHeight - window.innerHeight;
+      sizes.current = { track, base: track - (Number(wrapper.dataset.contactExtra) || 0) };
       setContactH(h);
       setExtra(next);
     };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
+    ro.observe(wrapper);
     window.addEventListener("resize", measure);
     return () => {
       ro.disconnect();
@@ -45,10 +50,7 @@ export default function ProcessContactReveal() {
 
   // Progress over the 500vh part only, so the step timings don't depend on extra
   const revealProgress = useTransform(scrollYProgress, (p) => {
-    const wrapper = wrapperRef.current;
-    if (!wrapper) return p;
-    const track = wrapper.offsetHeight - window.innerHeight;
-    const base = track - extraRef.current;
+    const { track, base } = sizes.current;
     return base > 0 ? Math.min((p * track) / base, 1) : p;
   });
 
@@ -76,6 +78,7 @@ export default function ProcessContactReveal() {
           marginTop:  contactH > 0 ? -contactH : 0,
           zIndex:     10,
           y:          processY,
+          willChange: "transform",
           height:     "100vh",
           backgroundColor: "#eeeeeb",
           display:    "flex",

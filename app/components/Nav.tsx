@@ -30,7 +30,6 @@ const navLinkVariants = {
     x: 0,
     y: 0,
     scaleX: 1,
-    filter: "blur(0px)",
     transition: { duration: 0.46, ease: EASE },
   },
   compact: (index: number) => ({
@@ -38,7 +37,6 @@ const navLinkVariants = {
     x: MORPH_DISTANCE * (links.length - index),
     y: index % 2 === 0 ? -1 : 1,
     scaleX: 0.06,
-    filter: "blur(5px)",
     transition: { duration: 0.46, ease: EASE },
   }),
 };
@@ -102,7 +100,7 @@ function MagneticNavLink({
     <motion.span
       custom={index}
       variants={navLinkVariants}
-      style={{ display: "inline-block", transformOrigin: "right center", willChange: "transform, opacity, filter" }}
+      style={{ display: "inline-block", transformOrigin: "right center", willChange: "transform, opacity" }}
     >
       <motion.a
         href={href}

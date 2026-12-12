@@ -48,7 +48,7 @@ export default function Hero() {
             <div className="px-4 pb-10 pt-8">
               <div className="flex items-center gap-3">
                 <div className="relative h-11 w-11 overflow-hidden rounded-full bg-white">
-                  <Image src="/me.png" alt="Abdenour Akrour" fill sizes="44px" className="object-cover object-[center_20%]" />
+                  <Image src="/me.webp" alt="Abdenour Akrour" fill sizes="44px" className="object-cover object-[center_20%]" />
                 </div>
                 <div className="text-[11px] leading-tight">
                   <p className="font-semibold text-[#252525]">Abdenour Akrour</p>

@@ -10,20 +10,9 @@ export default function Loader() {
   useEffect(() => {
     const unlock = lockScroll();
 
-    const ASSETS = [
-      "/projects/PcProMax.png",
-      "/projects/portfolio.png",
-    ];
-
-    const preload = (src: string) =>
-      new Promise<void>((resolve) => {
-        const img = new window.Image();
-        img.onload = () => resolve();
-        img.onerror = () => resolve();
-        img.src = src;
-      });
-
-    const duration = 2500;
+    // Short on purpose: long enough to read as an intro, and to cover the font
+    // swap. It never waits on images, so a slow connection can't hold it up.
+    const duration = 1200;
     const start = performance.now();
     let rafId: number;
 
@@ -41,13 +30,16 @@ export default function Loader() {
       rafId = requestAnimationFrame(tick);
     });
 
-    const assetsDone = Promise.all(ASSETS.map(preload));
+    const fontsDone = Promise.race([
+      document.fonts.ready,
+      new Promise((resolve) => setTimeout(resolve, 2000)),
+    ]);
 
-    Promise.all([timerDone, assetsDone]).then(() => {
+    Promise.all([timerDone, fontsDone]).then(() => {
       setTimeout(() => {
         setVisible(false);
         unlock();
-      }, 300);
+      }, 150);
     });
 
     return () => {
@@ -83,9 +75,9 @@ export default function Loader() {
 
           {/* Progress bar */}
           <div className="mx-24 mb-12 h-px bg-background/20 relative overflow-hidden">
-            <motion.div
-              className="absolute inset-y-0 left-0 bg-background"
-              style={{ width: `${progress}%` }}
+            <div
+              className="absolute inset-0 origin-left bg-background"
+              style={{ transform: `scaleX(${progress / 100})` }}
             />
           </div>
         </motion.div>

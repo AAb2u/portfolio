@@ -9,12 +9,20 @@ const COLLAPSE_BZ = "cubic-bezier(0.36, 0, 0.66, 0)";
 
 const projects = [
   {
+    name: "MB Food",
+    desc: "Mexican street food restaurant with online ordering",
+    tags: "Web Design, Next.js, Motion",
+    year: "/26",
+    href: "https://mb-food.vercel.app/",
+    image: "/projects/MbFood.webp",
+  },
+  {
     name: "Kloop",
     desc: "ERP for brands and distributors",
     tags: "SaaS, Web Design, Web Development",
     year: "/26",
     href: "https://kloop-nu.vercel.app/",
-    image: "/projects/Kloop.png",
+    image: "/projects/Kloop.webp",
   },
   {
     name: "PC Pro Max",
@@ -22,7 +30,7 @@ const projects = [
     tags: "E-commerce, Next.js, Three.js",
     year: "/26",
     href: "https://pc-pro-max.vercel.app/",
-    image: "/projects/PcProMax.png",
+    image: "/projects/PcProMax.webp",
   },
   {
     name: "Alina",
@@ -30,7 +38,7 @@ const projects = [
     tags: "Web Design, Next.js, Vercel",
     year: "/25",
     href: "https://www.alinaagency.com",
-    image: "/api/screenshot?url=https://www.alinaagency.com",
+    image: "/projects/Alina.webp",
   },
   {
     name: "PV Solution",
@@ -38,6 +46,7 @@ const projects = [
     tags: "Web Design, Web Development",
     year: "/25",
     href: "https://pv-solution.com",
+    // Live capture: the site is in maintenance, so a fixed image would freeze that
     image: "/api/screenshot?url=https://pv-solution.com",
   },
   {
@@ -46,7 +55,7 @@ const projects = [
     tags: "E-commerce, Web Development",
     year: "/26",
     href: "https://meddeck-ecom.vercel.app/",
-    image: "/projects/MedDeck.png",
+    image: "/projects/MedDeck.webp",
   },
 ];
 
@@ -56,162 +65,133 @@ export default function Work() {
   const imageWrapRef = useRef<HTMLDivElement>(null);
   const rawPos = useRef({ x: 0, y: 0 });
   const lerpPos = useRef({ x: 0, y: 0 });
-  const rafRef = useRef<number>(0);
   // Desktop preview: base = project above the cursor, overlay = project below,
   // revealed from the bottom as the cursor moves from one title to the next.
   const listRef = useRef<HTMLDivElement>(null);
   const baseImgRef = useRef<HTMLImageElement>(null);
   const overlayImgRef = useRef<HTMLImageElement>(null);
-  const hoveredRef = useRef(false);
+  // Previews load when the section gets close, not with the page
+  const sectionRef = useRef<HTMLElement>(null);
+  const [near, setNear] = useState(false);
+  const isAnyHovered = hoveredIndex !== null;
 
   useEffect(() => {
-    hoveredRef.current = hoveredIndex !== null;
-  }, [hoveredIndex]);
+    const el = sectionRef.current;
+    if (!el) return;
+    const io = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting) return;
+      io.disconnect();
+      setNear(true);
+      // Phones show them one at a time in the accordion
+      if (!window.matchMedia("(hover: hover)").matches) return;
+      // Decoded ahead of time, so moving between titles never waits
+      for (const { image } of projects) {
+        const img = new Image();
+        img.src = image;
+        img.decode().catch(() => {});
+      }
+    }, { rootMargin: "100% 0px" });
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
 
+  // Where the pointer is, and which title the page brings under it on scroll
   useEffect(() => {
+    if (!window.matchMedia("(hover: hover)").matches) return;
+    let raf = 0;
+    let moved = false;
+    let onScreen = false;
+
     const onMove = (e: MouseEvent) => {
       rawPos.current = { x: e.clientX, y: e.clientY };
+      moved = true;
     };
-
     const detectHover = () => {
-      const el = document.elementFromPoint(rawPos.current.x, rawPos.current.y);
-      if (!el) return;
-      const anchor = (el as HTMLElement).closest("[data-project-index]");
-      if (anchor) {
-        const idx = parseInt((anchor as HTMLElement).dataset.projectIndex ?? "-1");
-        lerpPos.current = { ...rawPos.current };
-        setHoveredIndex(idx);
-      } else {
-        setHoveredIndex(null);
-      }
+      raf = 0;
+      const anchor = document
+        .elementFromPoint(rawPos.current.x, rawPos.current.y)
+        ?.closest<HTMLElement>("[data-project-index]");
+      setHoveredIndex((prev) => {
+        if (!anchor) return null;
+        if (prev === null) lerpPos.current = { ...rawPos.current };
+        return Number(anchor.dataset.projectIndex);
+      });
     };
-
-    const loop = () => {
-      rafRef.current = requestAnimationFrame(loop);
-      // Idle outside the list: no layout reads/writes while scrolling the page
-      if (!hoveredRef.current) return;
-      lerpPos.current.x += (rawPos.current.x - lerpPos.current.x) * 0.083;
-      lerpPos.current.y += (rawPos.current.y - lerpPos.current.y) * 0.083;
-      if (imageWrapRef.current) {
-        imageWrapRef.current.style.transform =
-          `translate3d(${lerpPos.current.x}px, ${lerpPos.current.y}px, 0) translate(-50%, -52%)`;
-      }
-
-      const rows = listRef.current?.querySelectorAll<HTMLElement>("[data-project-index]");
-      if (rows?.length && baseImgRef.current && overlayImgRef.current) {
-        const y = rawPos.current.y;
-        const centers = Array.from(rows, (r) => {
-          const b = r.getBoundingClientRect();
-          return b.top + b.height / 2;
-        });
-        let lower = 0;
-        while (lower < centers.length - 2 && y > centers[lower + 1]) lower++;
-        const upper = Math.min(lower + 1, centers.length - 1);
-        const t = upper === lower
-          ? 0
-          : Math.min(Math.max((y - centers[lower]) / (centers[upper] - centers[lower]), 0), 1);
-
-        // Swap sources imperatively (not via state) so src and clip change in
-        // the same frame — no flash when crossing a title centre. Image and name
-        // are read from the rows themselves, so they always match what's on
-        // screen (even if the project list changes during a hot reload).
-        const lowerRow = rows[lower];
-        const upperRow = rows[upper];
-        if (baseImgRef.current.getAttribute("src") !== lowerRow.dataset.projectImage
-          || overlayImgRef.current.getAttribute("src") !== upperRow.dataset.projectImage) {
-          baseImgRef.current.src = lowerRow.dataset.projectImage ?? "";
-          baseImgRef.current.alt = lowerRow.dataset.projectName ?? "";
-          overlayImgRef.current.src = upperRow.dataset.projectImage ?? "";
-          overlayImgRef.current.alt = upperRow.dataset.projectName ?? "";
-        }
-        // Halfway between two titles: top half = upper site, bottom half = lower site
-        overlayImgRef.current.style.clipPath = `inset(${(1 - t) * 100}% 0% 0% 0%)`;
-      }
+    // At most once per frame, and only while the list is on screen
+    const onScroll = () => {
+      if (onScreen && moved && !raf) raf = requestAnimationFrame(detectHover);
     };
-
-    window.addEventListener("mousemove", onMove);
-    window.addEventListener("scroll", detectHover, { passive: true });
-    rafRef.current = requestAnimationFrame(loop);
-
+    const io = new IntersectionObserver(([entry]) => {
+      onScreen = entry.isIntersecting;
+      if (!onScreen) setHoveredIndex(null);
+    });
+    if (listRef.current) io.observe(listRef.current);
+    window.addEventListener("mousemove", onMove, { passive: true });
+    window.addEventListener("scroll", onScroll, { passive: true });
     return () => {
+      io.disconnect();
       window.removeEventListener("mousemove", onMove);
-      window.removeEventListener("scroll", detectHover);
-      cancelAnimationFrame(rafRef.current);
+      window.removeEventListener("scroll", onScroll);
+      cancelAnimationFrame(raf);
     };
   }, []);
 
-  // Mobile: track a continuous position among the title centres so the preview
-  // image can wipe from one screenshot to the next while scrolling between two
-  // titles. Only active while the viewport centre sits inside the list.
-  /* useEffect(() => {
-    // Desktop keeps a stale scrollPos, but the mobile preview is `sm:hidden`
-    // there, so it never shows — no reset needed (and none is allowed in-body).
-    if (!isMobile) return;
+  // The floating preview: runs only while a title is hovered
+  useEffect(() => {
+    if (!isAnyHovered) return;
+    const rows = Array.from(listRef.current?.querySelectorAll<HTMLElement>("[data-project-index]") ?? []);
+    let last = performance.now() - 1000 / 60;
     let raf = 0;
-    const update = () => {
-      raf = 0;
-      const rows = Array.from(
-        document.querySelectorAll<HTMLElement>("[data-mobile-project]")
-      );
-      if (!rows.length) return;
 
-      const center = window.innerHeight / 2;
-      const centers = rows.map((el) => {
-        const r = el.getBoundingClientRect();
-        return r.top + r.height / 2;
+    const loop = (now: number) => {
+      raf = requestAnimationFrame(loop);
+      const dt = Math.min((now - last) / 1000, 0.05);
+      last = now;
+      const wrap = imageWrapRef.current;
+      const base = baseImgRef.current;
+      const overlay = overlayImgRef.current;
+      if (!wrap || !base || !overlay || !rows.length) return;
+
+      // Read everything first, write after: never both in turn in one frame
+      const y = rawPos.current.y;
+      const centers = rows.map((row) => {
+        const b = row.getBoundingClientRect();
+        return b.top + b.height / 2;
       });
-      const firstTop = rows[0].getBoundingClientRect().top;
-      const lastBottom = rows[rows.length - 1].getBoundingClientRect().bottom;
+      let lower = 0;
+      while (lower < centers.length - 2 && y > centers[lower + 1]) lower++;
+      const upper = Math.min(lower + 1, centers.length - 1);
+      const t = upper === lower
+        ? 0
+        : Math.min(Math.max((y - centers[lower]) / (centers[upper] - centers[lower]), 0), 1);
 
-      // Hide the preview when the viewport centre is outside the list
-      if (center < firstTop || center > lastBottom) {
-        setScrollPos((prev) => (prev === null ? prev : null));
-        return;
-      }
+      const k = 1 - Math.exp(-dt * 8);
+      lerpPos.current.x += (rawPos.current.x - lerpPos.current.x) * k;
+      lerpPos.current.y += (rawPos.current.y - lerpPos.current.y) * k;
+      wrap.style.transform = `translate3d(${lerpPos.current.x}px, ${lerpPos.current.y}px, 0) translate(-50%, -52%)`;
 
-      let pos: number;
-      if (center <= centers[0]) {
-        pos = 0;
-      } else if (center >= centers[centers.length - 1]) {
-        pos = centers.length - 1;
-      } else {
-        let i = 0;
-        while (i < centers.length - 1 && center > centers[i + 1]) i++;
-        const span = centers[i + 1] - centers[i] || 1;
-        pos = i + (center - centers[i]) / span;
-      }
-
-      setScrollPos((prev) =>
-        prev !== null && Math.abs(prev - pos) < 0.002 ? prev : pos
-      );
+      // Swap sources imperatively (not via state) so src and clip change in
+      // the same frame — no flash when crossing a title centre. Image and name
+      // are read from the rows themselves, so they always match what's on
+      // screen (even if the project list changes during a hot reload).
+      const show = (img: HTMLImageElement, row: HTMLElement) => {
+        if (img.getAttribute("src") === row.dataset.projectImage) return;
+        img.src = row.dataset.projectImage ?? "";
+        img.alt = row.dataset.projectName ?? "";
+      };
+      show(base, rows[lower]);
+      show(overlay, rows[upper]);
+      // Halfway between two titles: top half = upper site, bottom half = lower site
+      overlay.style.clipPath = `inset(${(1 - t) * 100}% 0% 0% 0%)`;
     };
-
-    const onScroll = () => {
-      if (!raf) raf = requestAnimationFrame(update);
-    };
-    window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", onScroll);
-    update();
-
-    return () => {
-      window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", onScroll);
-      if (raf) cancelAnimationFrame(raf);
-    };
-  }, [isMobile]); */
-
-  const isAnyHovered = hoveredIndex !== null;
-  // Legacy mobile preview markup stays mounted but hidden; the accordion below
-  // owns the mobile interaction.
-  const activeIndex = openMobileProject;
-  const mobileActive = false;
-  const lowerIdx = 0;
-  const upperIdx = 0;
-  const blend = 0;
+    raf = requestAnimationFrame(loop);
+    return () => cancelAnimationFrame(raf);
+  }, [isAnyHovered]);
 
   return (
     <section
       id="work"
+      ref={sectionRef}
       className="relative flex flex-col gap-8 overflow-hidden border-t border-[#111111]/15 bg-[#eeeeeb] px-6 py-20 text-[#252525] sm:px-24 sm:py-28"
       onMouseLeave={() => setHoveredIndex(null)}
     >
@@ -276,8 +256,9 @@ export default function Work() {
               data-project-image={p.image}
               data-project-name={p.name}
               data-sound="row"
-              onMouseEnter={() => {
-                lerpPos.current = { ...rawPos.current };
+              onMouseEnter={(e) => {
+                // Opens at the pointer, then keeps gliding from title to title
+                if (!isAnyHovered) lerpPos.current = { x: e.clientX, y: e.clientY };
                 setHoveredIndex(i);
               }}
               onMouseLeave={() => setHoveredIndex(null)}
@@ -308,8 +289,8 @@ export default function Work() {
                   style={{
                     scale: hoveredIndex === i ? 1.09 : isAnyHovered ? 0.88 : 1,
                     transformOrigin: "center",
-                    letterSpacing: hoveredIndex === i ? "-0.045em" : "-0.02em",
-                    transition: `scale 0.45s ${HOVER_BZ}, letter-spacing 0.45s ${HOVER_BZ}`,
+                    letterSpacing: "-0.02em",
+                    transition: `scale 0.45s ${HOVER_BZ}`,
                   }}
                 >
                   {p.name}
@@ -355,62 +336,6 @@ export default function Work() {
             <div className="h-px w-full bg-[#111111]/15" />
           </div>
         ))}
-      </div>
-
-      {/* Project list — mobile (scroll-driven preview, no cursor on phones) */}
-      <div className="relative z-10 hidden sm:hidden">
-        <div className="h-px w-full bg-[#111111]/15" />
-
-        {projects.map((p, i) => {
-          const open = openMobileProject === i;
-          const active = open;
-          return (
-            <div key={p.name}>
-              <motion.div
-                initial={{ x: -20, opacity: 0 }}
-                whileInView={{ x: 0, opacity: 1 }}
-                viewport={{ once: true, margin: "-40px" }}
-                transition={{ duration: 0.5, delay: i * 0.08, ease: [0.25, 0.1, 0.25, 1] }}
-              >
-                <a
-                  href={p.href}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  data-mobile-project={i}
-                  className="relative flex min-h-[44vh] flex-col items-center justify-center py-10 text-center"
-                  style={{
-                    opacity: activeIndex !== null && !active ? 0.2 : 1,
-                    transition: `opacity 0.5s ${HOVER_BZ}`,
-                  }}
-                >
-                  <h3
-                    className="text-[clamp(26px,7.5vw,40px)] font-normal leading-[1.06]"
-                    style={{
-                      scale: active ? 1.06 : 1,
-                      letterSpacing: active ? "-0.03em" : "-0.02em",
-                      transformOrigin: "center",
-                      transition: `scale 0.5s ${HOVER_BZ}, letter-spacing 0.5s ${HOVER_BZ}`,
-                    }}
-                  >
-                    {p.name}
-                  </h3>
-
-                  <div
-                    className="mt-4 flex flex-col items-center gap-1.5"
-                    style={{
-                      opacity: active ? 1 : 0.5,
-                      transition: `opacity 0.4s ease`,
-                    }}
-                  >
-                    <span className="text-[11px] text-foreground/70 tracking-wide">{p.tags}</span>
-                    <span className="text-[10px] text-foreground/35 tracking-[0.2em] uppercase">{p.year}</span>
-                  </div>
-                </a>
-              </motion.div>
-              <div className="h-px w-full bg-[#111111]/15" />
-            </div>
-          );
-        })}
       </div>
 
       {/* Project list — mobile accordion */}
@@ -487,19 +412,18 @@ export default function Work() {
         ref={imageWrapRef}
         className="fixed top-0 left-0 pointer-events-none z-50 overflow-hidden hidden sm:block"
         style={{
-          width: isAnyHovered ? "clamp(16em, 38vw, 36em)" : "0",
+          width: "clamp(16em, 38vw, 36em)",
           height: "clamp(10em, 24vw, 22.5em)",
-          transform: "translate(-50%, -52%)",
-          transition: isAnyHovered
-            ? `width 0.4s ${EXPAND_BZ}`
-            : `width 0.4s ${COLLAPSE_BZ}`,
-          position: "fixed",
+          // Opens from its centre line by clipping, which costs no layout
+          clipPath: isAnyHovered ? "inset(0 0%)" : "inset(0 50%)",
+          transition: `clip-path 0.4s ${isAnyHovered ? EXPAND_BZ : COLLAPSE_BZ}`,
+          willChange: "transform, clip-path",
         }}
       >
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           ref={baseImgRef}
-          src={projects[0].image}
+          src={near ? projects[0].image : undefined}
           alt={projects[0].name}
           style={{
             position: "absolute",
@@ -513,7 +437,7 @@ export default function Work() {
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img
           ref={overlayImgRef}
-          src={projects[Math.min(1, projects.length - 1)].image}
+          src={near ? projects[Math.min(1, projects.length - 1)].image : undefined}
           alt={projects[Math.min(1, projects.length - 1)].name}
           style={{
             position: "absolute",
@@ -526,56 +450,6 @@ export default function Work() {
           }}
         />
       </div>
-
-      {/* Floating image preview — mobile only. Two stacked screenshots: the
-          upper (next) one is revealed from the bottom in proportion to the
-          scroll between the two titles, so mid-gap you see half/half. */}
-      <div
-        className="fixed left-1/2 z-40 hidden overflow-hidden pointer-events-none sm:hidden"
-        style={{
-          top: "41vh",
-          transform: "translate(-50%, -100%)",
-          width: mobileActive ? "min(62vw, 290px)" : "0",
-          height: "min(42vw, 200px)",
-          borderRadius: 3,
-          transition: mobileActive
-            ? `width 0.45s ${EXPAND_BZ}`
-            : `width 0.45s ${COLLAPSE_BZ}`,
-        }}
-      >
-        {/* base: current screenshot */}
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src={projects[lowerIdx].image}
-          alt={projects[lowerIdx].name}
-          style={{
-            position: "absolute",
-            inset: 0,
-            width: "100%",
-            height: "100%",
-            objectFit: "cover",
-            objectPosition: "top center",
-          }}
-        />
-        {/* overlay: next screenshot. clipPath is driven directly by scroll —
-            no CSS/motion transition, so it tracks the finger and never
-            keeps animating on its own after you stop scrolling. */}
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img
-          src={projects[upperIdx].image}
-          alt={projects[upperIdx].name}
-          style={{
-            position: "absolute",
-            inset: 0,
-            width: "100%",
-            height: "100%",
-            objectFit: "cover",
-            objectPosition: "top center",
-            clipPath: `inset(${(1 - blend) * 100}% 0% 0% 0%)`,
-          }}
-        />
-      </div>
-
     </section>
   );
 }

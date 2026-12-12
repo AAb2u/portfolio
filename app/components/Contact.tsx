@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Image from "next/image";
 import TextReveal from "./TextReveal";
 import { openOverlay } from "../lib/overlays";
 
@@ -8,7 +9,7 @@ const BG = "#111111";
 const FG = "#E9E9E3";
 const MUTED = "rgba(233,233,227,0.45)";
 const BORDER = "rgba(233,233,227,0.12)";
-const PROFILE_IMAGE = "/me.png";
+const PROFILE_IMAGE = "/me.webp";
 
 function formatTime() {
   return new Date().toLocaleTimeString("en-US", {
@@ -20,7 +21,8 @@ function formatTime() {
   });
 }
 
-export default function Contact() {
+// On its own, so the tick re-renders one line and not the whole section
+function LocalTime() {
   const [time, setTime] = useState("");
 
   useEffect(() => {
@@ -32,6 +34,10 @@ export default function Contact() {
     };
   }, []);
 
+  return <span>{time || "--:--:--"}</span>;
+}
+
+export default function Contact() {
   const socials = [
     { label: "GitHub", href: "https://github.com/AAb2u" },
     { label: "LinkedIn", href: "https://www.linkedin.com/in/akrour-abdenour-08a10235b" },
@@ -50,14 +56,12 @@ export default function Contact() {
         <div className="text-[clamp(44px,13vw,120px)] font-light leading-[0.95]">
           <div className="flex items-center gap-4 sm:gap-8">
             <div className="relative h-[clamp(44px,10vw,80px)] w-[clamp(44px,10vw,80px)] shrink-0">
-              <div
-                aria-label="Abdenour Akrour"
-                className="absolute inset-0 rounded-full bg-cover"
-                role="img"
-                style={{
-                  backgroundImage: `url(${PROFILE_IMAGE})`,
-                  backgroundPosition: "center 30%",
-                }}
+              <Image
+                src={PROFILE_IMAGE}
+                alt="Abdenour Akrour"
+                fill
+                sizes="80px"
+                className="rounded-full object-cover object-[center_30%]"
               />
               <span
                 className="absolute bottom-0.5 right-0.5 h-2.5 w-2.5 rounded-full border-2 sm:h-3 sm:w-3"
@@ -119,7 +123,7 @@ export default function Contact() {
 
             <div className="flex flex-col gap-1.5">
               <span className="uppercase tracking-[0.1em]" style={{ color: MUTED }}>Local Time</span>
-              <span>{time || "--:--:--"}</span>
+              <LocalTime />
               <span style={{ color: MUTED }}>Available for work</span>
             </div>
 

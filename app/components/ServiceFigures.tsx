@@ -14,20 +14,21 @@ const TAU = Math.PI * 2;
 const clamp = (v: number, a = 0, b = 1) => Math.min(b, Math.max(a, v));
 
 type Palette = { plate: string; hi: string; edge: string; mid: string; lo: string; accent: string };
-type Pointer = { x: number; y: number; vx: number; vy: number; active: boolean };
+type Pointer = { x: number; y: number; active: boolean };
 type Tick = { ctx: CanvasRenderingContext2D; p: Pointer; t: number; dt: number; c: Palette; still: boolean };
 
 /* ---------------------------------------------------------------- loop --- */
 
 // Owns the canvas: sizing for the screen's pixel density, the pointer (in the
-// figure's 400×320 space, with velocity), pausing off screen, and the frame
-// loop. `area` is a selector for an ancestor that listens for the pointer, for
+// figure's 400×320 space), pausing off screen, and the frame
+// loop. `draw` returns false once it has settled: the loop then sleeps until the
+// pointer comes back, so a still figure costs nothing. `area` is a selector for an ancestor that listens for the pointer, for
 // a bigger hit area.
 //
 // Touch screens have no hover, so there the pointer comes from two gestures
 // instead: scrolling sweeps it across the figure, and a tap holds it on the
 // spot for a moment, a burst that the physics then settles.
-function useCanvasFigure<S>(create: () => S, draw: (state: S, tick: Tick) => void, area?: string) {
+function useCanvasFigure<S>(create: (c: Palette) => S, draw: (state: S, tick: Tick) => boolean, area?: string) {
   const ref = useRef<HTMLCanvasElement>(null);
   const drawRef = useRef(draw);
   const createRef = useRef(create);
@@ -51,88 +52,86 @@ function useCanvasFigure<S>(create: () => S, draw: (state: S, tick: Tick) => voi
       accent: v("--fig-accent", "#1677ff"),
     };
     const still = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const state = createRef.current();
+    const state = createRef.current(c);
     const target: HTMLElement = (area && canvas.closest<HTMLElement>(area)) || canvas;
-    const p: Pointer = { x: W / 2, y: H / 2, vx: 0, vy: 0, active: false };
-    let raw = { x: W / 2, y: H / 2 };
+    const p: Pointer = { x: W / 2, y: H / 2, active: false };
+
+    let raf = 0;
+    let visible = false;
+    let last = performance.now();
+    const wake = () => {
+      if (raf || !visible) return;
+      // Count the first frame after a pause as one normal step
+      last = performance.now() - 1000 / 60;
+      raf = requestAnimationFrame(frame);
+    };
 
     const resize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
-      canvas.width = Math.round(canvas.clientWidth * dpr);
-      canvas.height = Math.round(canvas.clientHeight * dpr);
+      const w = Math.round(canvas.clientWidth * dpr);
+      const h = Math.round(canvas.clientHeight * dpr);
+      if (w === canvas.width && h === canvas.height) return;
+      // Resizing clears the canvas, so a sleeping figure has to be redrawn
+      canvas.width = w;
+      canvas.height = h;
+      wake();
     };
     const ro = new ResizeObserver(resize);
     ro.observe(canvas);
-    resize();
 
     const touch = window.matchMedia("(hover: none)").matches;
     let holdUntil = 0;
     const place = (x: number, y: number, ms: number) => {
-      raw = { x, y };
-      if (!p.active) {
-        p.x = x;
-        p.y = y;
-      }
+      p.x = x;
+      p.y = y;
       p.active = true;
       holdUntil = Math.max(holdUntil, performance.now() + ms);
+      wake();
     };
     // Scroll position through the viewport drives a sweep, left to right in a wave
     const onScroll = () => {
+      if (!visible) return;
       const r = canvas.getBoundingClientRect();
-      if (r.bottom < 0 || r.top > window.innerHeight) return;
       const progress = clamp((window.innerHeight - r.top) / (window.innerHeight + r.height));
       place(W * (0.08 + 0.84 * progress), H * (0.5 + 0.3 * Math.sin(progress * TAU * 1.25)), 160);
     };
     const onTap = (e: PointerEvent) => {
       const r = canvas.getBoundingClientRect();
       if (!r.width || !r.height) return;
-      p.active = false;
       place(((e.clientX - r.left) / r.width) * W, ((e.clientY - r.top) / r.height) * H, 450);
     };
 
     const onMove = (e: PointerEvent) => {
       const r = canvas.getBoundingClientRect();
       if (!r.width || !r.height) return;
-      raw = { x: ((e.clientX - r.left) / r.width) * W, y: ((e.clientY - r.top) / r.height) * H };
-      if (!p.active) {
-        p.x = raw.x;
-        p.y = raw.y;
-      }
+      p.x = ((e.clientX - r.left) / r.width) * W;
+      p.y = ((e.clientY - r.top) / r.height) * H;
       p.active = true;
+      wake();
     };
     const onLeave = () => {
       p.active = false;
-      p.vx = 0;
-      p.vy = 0;
+      wake();
     };
 
     const t0 = performance.now();
-    let last = t0;
-    let raf = 0;
     const frame = (now: number) => {
+      raf = 0;
       const dt = clamp((now - last) / 1000, 0, 1 / 30);
       last = now;
-      if (touch && p.active && now > holdUntil) {
-        p.active = false;
-        p.vx = 0;
-        p.vy = 0;
-      }
-      if (p.active && dt > 0) {
-        p.vx = (raw.x - p.x) / dt;
-        p.vy = (raw.y - p.y) / dt;
-        p.x = raw.x;
-        p.y = raw.y;
-      }
+      if (touch && now > holdUntil) p.active = false;
       ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
       ctx.clearRect(0, 0, W, H);
-      drawRef.current(state, { ctx, p, t: (now - t0) / 1000, dt, c, still });
-      raf = requestAnimationFrame(frame);
+      const busy = drawRef.current(state, { ctx, p, t: (now - t0) / 1000, dt, c, still });
+      // A held tap still has to time out, so keep going while the pointer is in
+      if (busy || (touch && p.active)) raf = requestAnimationFrame(frame);
     };
     const io = new IntersectionObserver(([entry]) => {
-      cancelAnimationFrame(raf);
-      if (entry.isIntersecting) {
-        last = performance.now();
-        raf = requestAnimationFrame(frame);
+      visible = entry.isIntersecting;
+      if (visible) wake();
+      else {
+        cancelAnimationFrame(raf);
+        raf = 0;
       }
     });
     io.observe(canvas);
@@ -174,132 +173,159 @@ function Canvas({ figRef, label, className }: { figRef: React.Ref<HTMLCanvasElem
 // (yaw around the vertical, then pitch), faces turned away are dropped, and
 // the rest are painted back to front with an opaque fill, so nearer solids
 // hide what is behind them. y points up.
+//
+// Work is done per solid, not per face: the visible faces of a convex solid
+// never overlap, so each one is a single path, filled and stroked once.
 
 type V3 = [number, number, number];
 type Cam = { yaw: number; pitch: number; scale: number; cx: number; cy: number };
 // `edges`, when given, says which sides of the polygon get a line (side i runs
 // from point i to the next); curved parts use it to hide their seams
-type Face = { pts: V3[]; normal: V3; stroke: string; width?: number; edges?: boolean[] };
+type Face = { pts: V3[]; normal: V3; edges?: boolean[] };
+// A group of faces that never overlap on screen, placed at `at`
+type Solid = { faces: Face[]; at: V3; stroke: string; width?: number };
 
-function viewOf(cam: Cam) {
+// Screen x, screen y and depth (larger is nearer) of a point
+type View = { x: (x: number, z: number) => number; y: (x: number, y: number, z: number) => number; depth: (x: number, y: number, z: number) => number };
+
+function viewOf(cam: Cam): View {
   const cy = Math.cos(cam.yaw);
   const sy = Math.sin(cam.yaw);
   const cp = Math.cos(cam.pitch);
   const sp = Math.sin(cam.pitch);
-  const rotate = ([x, y, z]: V3): V3 => {
-    const x1 = x * cy - z * sy;
-    const z1 = x * sy + z * cy;
-    return [x1, y * cp - z1 * sp, y * sp + z1 * cp];
+  return {
+    x: (x, z) => cam.cx + (x * cy - z * sy) * cam.scale,
+    y: (x, y, z) => cam.cy - (y * cp - (x * sy + z * cy) * sp) * cam.scale,
+    depth: (x, y, z) => y * sp + (x * sy + z * cy) * cp,
   };
-  return { rotate, cam };
 }
 
-function paint(ctx: CanvasRenderingContext2D, faces: Face[], cam: Cam, fill: string) {
-  const { rotate } = viewOf(cam);
-  const drawn = [];
-  for (const f of faces) {
-    // Facing the viewer when the rotated normal points toward +z
-    if (rotate(f.normal)[2] <= 0.001) continue;
-    const r = f.pts.map(rotate);
-    const depth = r.reduce((sum, p) => sum + p[2], 0) / r.length;
-    drawn.push({ f, r, depth });
-  }
-  drawn.sort((a, b) => a.depth - b.depth);
-  ctx.lineJoin = "round";
-  for (const { f, r } of drawn) {
-    const pts = r.map(([x, y]) => [cam.cx + x * cam.scale, cam.cy - y * cam.scale]);
-    ctx.beginPath();
-    pts.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-    ctx.closePath();
-    ctx.fillStyle = fill;
-    ctx.fill();
-    // A hair of the fill colour seals seams between neighbouring faces
-    ctx.strokeStyle = fill;
-    ctx.lineWidth = 0.6;
-    ctx.stroke();
-    ctx.strokeStyle = f.stroke;
-    ctx.lineWidth = f.width ?? 1;
-    if (!f.edges) {
-      ctx.stroke();
-      continue;
+function drawSolid(ctx: CanvasRenderingContext2D, { faces, at, stroke, width = 1 }: Solid, view: View, fill: string) {
+  const [ox, oy, oz] = at;
+  const body = new Path2D();
+  const lines = new Path2D();
+  let masked = false;
+  for (const { pts, normal, edges } of faces) {
+    // Facing the viewer when the rotated normal points toward us
+    if (view.depth(...normal) <= 0.001) continue;
+    if (edges) masked = true;
+    let px = 0;
+    let py = 0;
+    let x0 = 0;
+    let y0 = 0;
+    for (let i = 0; i < pts.length; i++) {
+      const wx = pts[i][0] + ox;
+      const wz = pts[i][2] + oz;
+      const x = view.x(wx, wz);
+      const y = view.y(wx, pts[i][1] + oy, wz);
+      if (i === 0) {
+        body.moveTo(x, y);
+        x0 = x;
+        y0 = y;
+      } else {
+        body.lineTo(x, y);
+        if (edges?.[i - 1]) {
+          lines.moveTo(px, py);
+          lines.lineTo(x, y);
+        }
+      }
+      px = x;
+      py = y;
     }
-    ctx.beginPath();
-    pts.forEach(([x, y], i) => {
-      if (!f.edges?.[i]) return;
-      const [nx, ny] = pts[(i + 1) % pts.length];
-      ctx.moveTo(x, y);
-      ctx.lineTo(nx, ny);
-    });
-    ctx.stroke();
+    body.closePath();
+    if (edges?.[pts.length - 1]) {
+      lines.moveTo(px, py);
+      lines.lineTo(x0, y0);
+    }
   }
+  ctx.fillStyle = fill;
+  ctx.fill(body);
+  ctx.strokeStyle = stroke;
+  ctx.lineWidth = width;
+  ctx.stroke(masked ? lines : body);
 }
 
-const add = (a: V3, b: V3): V3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+// Back to front, by the depth of each solid's position
+function paint(ctx: CanvasRenderingContext2D, solids: Solid[], cam: Cam, fill: string) {
+  const view = viewOf(cam);
+  ctx.lineJoin = "round";
+  solids
+    .map((solid) => ({ solid, depth: view.depth(...solid.at) }))
+    .sort((a, b) => a.depth - b.depth)
+    .forEach(({ solid }) => drawSolid(ctx, solid, view, fill));
+}
+
 // Rotations about the x and z axes, for building tilted parts
 const rx = (a: number) => ([x, y, z]: V3): V3 => [x, y * Math.cos(a) - z * Math.sin(a), y * Math.sin(a) + z * Math.cos(a)];
 const rz = (a: number) => ([x, y, z]: V3): V3 => [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a), z];
 
-// Axis-aligned block from a corner (x, y, z) and its size
-function block(x: number, y: number, z: number, w: number, h: number, d: number, stroke: string): Face[] {
-  const X = x + w;
-  const Y = y + h;
-  const Z = z + d;
+// Block centred on the x/z origin with its base at y = 0
+function block(w: number, h: number, d: number): Face[] {
+  const x = -w / 2;
+  const X = w / 2;
+  const z = -d / 2;
+  const Z = d / 2;
   return [
-    { pts: [[x, Y, z], [X, Y, z], [X, Y, Z], [x, Y, Z]], normal: [0, 1, 0], stroke },
-    { pts: [[x, y, z], [x, y, Z], [X, y, Z], [X, y, z]], normal: [0, -1, 0], stroke },
-    { pts: [[x, y, Z], [x, Y, Z], [X, Y, Z], [X, y, Z]], normal: [0, 0, 1], stroke },
-    { pts: [[x, y, z], [X, y, z], [X, Y, z], [x, Y, z]], normal: [0, 0, -1], stroke },
-    { pts: [[X, y, z], [X, y, Z], [X, Y, Z], [X, Y, z]], normal: [1, 0, 0], stroke },
-    { pts: [[x, y, z], [x, Y, z], [x, Y, Z], [x, y, Z]], normal: [-1, 0, 0], stroke },
+    { pts: [[x, h, z], [X, h, z], [X, h, Z], [x, h, Z]], normal: [0, 1, 0] },
+    { pts: [[x, 0, Z], [x, h, Z], [X, h, Z], [X, 0, Z]], normal: [0, 0, 1] },
+    { pts: [[x, 0, z], [X, 0, z], [X, h, z], [x, h, z]], normal: [0, 0, -1] },
+    { pts: [[X, 0, z], [X, 0, Z], [X, h, Z], [X, h, z]], normal: [1, 0, 0] },
+    { pts: [[x, 0, z], [x, h, z], [x, h, Z], [x, 0, Z]], normal: [-1, 0, 0] },
   ];
 }
 
 // Latitude/longitude sphere: its grid reads as a globe
-function sphere(center: V3, r: number, stroke: string, lat = 10, lon = 18, width = 1): Face[] {
+function sphere(r: number, lat: number, lon: number): Face[] {
   const faces: Face[] = [];
-  const at = (i: number, j: number): V3 => {
+  const at = (i: number, j: number, k = 1): V3 => {
     const th = (i / lat) * Math.PI;
     const ph = (j / lon) * TAU;
-    return [Math.sin(th) * Math.cos(ph), Math.cos(th), Math.sin(th) * Math.sin(ph)];
+    return [Math.sin(th) * Math.cos(ph) * k, Math.cos(th) * k, Math.sin(th) * Math.sin(ph) * k];
   };
   for (let i = 0; i < lat; i++) {
     for (let j = 0; j < lon; j++) {
-      const n = at(i + 0.5, j + 0.5);
-      const pts = [at(i, j), at(i, j + 1), at(i + 1, j + 1), at(i + 1, j)].map((p) => add(center, [p[0] * r, p[1] * r, p[2] * r]));
-      faces.push({ pts, normal: n, stroke, width });
+      faces.push({ pts: [at(i, j, r), at(i, j + 1, r), at(i + 1, j + 1, r), at(i + 1, j, r)], normal: at(i + 0.5, j + 0.5) });
     }
   }
   return faces;
 }
 
-// A flat ring with some thickness, spun about its own axis, then tilted
-function ring(rIn: number, rOut: number, thick: number, spin: number, tilt: (v: V3) => V3, stroke: string, segments = 40): Face[] {
-  const faces: Face[] = [];
-  const pt = (r: number, a: number, y: number): V3 => tilt([Math.cos(a + spin) * r, y, Math.sin(a + spin) * r]);
+// A flat, tilted ring with some thickness, in segments: `mid` is where each one
+// sits, to tell the half that passes behind from the half in front
+type Segment = { faces: Face[]; mid: V3 };
+function ring(rIn: number, rOut: number, thick: number, tilt: (v: V3) => V3, segments: number): Segment[] {
+  const pt = (r: number, a: number, y: number): V3 => tilt([Math.cos(a) * r, y, Math.sin(a) * r]);
   const h = thick / 2;
-  for (let k = 0; k < segments; k++) {
+  return Array.from({ length: segments }, (_, k) => {
     const a0 = (k / segments) * TAU;
     const a1 = ((k + 1) / segments) * TAU;
-    const am = (a0 + a1) / 2;
-    const outward: V3 = tilt([Math.cos(am + spin), 0, Math.sin(am + spin)]);
-    const inward: V3 = [-outward[0], -outward[1], -outward[2]];
+    const mid = pt(1, (a0 + a1) / 2, 0);
     // Only the circular edges are drawn, so the ring reads smooth
-    faces.push(
-      { pts: [pt(rIn, a0, h), pt(rOut, a0, h), pt(rOut, a1, h), pt(rIn, a1, h)], normal: tilt([0, 1, 0]), stroke, edges: [false, true, false, true] },
-      { pts: [pt(rIn, a0, -h), pt(rIn, a1, -h), pt(rOut, a1, -h), pt(rOut, a0, -h)], normal: tilt([0, -1, 0]), stroke, edges: [true, false, true, false] },
-      { pts: [pt(rOut, a0, -h), pt(rOut, a1, -h), pt(rOut, a1, h), pt(rOut, a0, h)], normal: outward, stroke, edges: [true, false, true, false] },
-      { pts: [pt(rIn, a0, -h), pt(rIn, a0, h), pt(rIn, a1, h), pt(rIn, a1, -h)], normal: inward, stroke, edges: [false, true, false, true] },
-    );
-  }
-  return faces;
+    const faces: Face[] = [
+      { pts: [pt(rIn, a0, h), pt(rOut, a0, h), pt(rOut, a1, h), pt(rIn, a1, h)], normal: tilt([0, 1, 0]), edges: [false, true, false, true] },
+      { pts: [pt(rIn, a0, -h), pt(rIn, a1, -h), pt(rOut, a1, -h), pt(rOut, a0, -h)], normal: tilt([0, -1, 0]), edges: [true, false, true, false] },
+      { pts: [pt(rOut, a0, -h), pt(rOut, a1, -h), pt(rOut, a1, h), pt(rOut, a0, h)], normal: mid, edges: [true, false, true, false] },
+      { pts: [pt(rIn, a0, -h), pt(rIn, a0, h), pt(rIn, a1, h), pt(rIn, a1, -h)], normal: [-mid[0], -mid[1], -mid[2]], edges: [false, true, false, true] },
+    ];
+    return { faces, mid };
+  });
 }
 
 /* ------------------------------------------------- 01 · Web development --- */
-// A connected planet: a globe wrapped in two tilted orbit rings that turn,
-// with a small satellite riding one of them. The pointer turns the whole
-// sculpture round and tips it toward you.
+// A connected planet: a globe wrapped in two tilted orbit rings, with a small
+// satellite riding one of them. The pointer turns the whole sculpture round
+// and tips it toward you.
 
 type Orbit = { yaw: number; pitch: number; spin: number };
+
+const tiltA = (v: V3) => rz(0.42)(rx(0.18)(v));
+const tiltB = (v: V3) => rz(-0.55)(rx(-0.3)(v));
+// Only the satellite moves relative to the rest, so the shapes are built once
+const GLOBE = sphere(1, 10, 20);
+const SATELLITE = sphere(0.14, 6, 8);
+const RING_A = ring(1.45, 1.95, 0.1, tiltA, 40);
+const RING_B = ring(2.2, 2.32, 0.06, tiltB, 48);
+const RING_A_UP = tiltA([0, 1, 0]);
 
 export function WebFigure({ className, label }: { className?: string; label: string }) {
   const ref = useCanvasFigure<Orbit>(
@@ -316,20 +342,37 @@ export function WebFigure({ className, label }: { className?: string; label: str
       }
       const pitchGoal = p.active ? 0.1 + clamp(p.y / H) * 0.6 : 0.32;
       s.pitch += (pitchGoal - s.pitch) * k;
-      if (!still) s.spin += dt * 0.7;
+      if (!still) s.spin += dt * 1.12;
 
-      const cam: Cam = { yaw: s.yaw, pitch: s.pitch, scale: 66, cx: 200, cy: 160 };
-      const tiltA = (v: V3) => rz(0.42)(rx(0.18)(v));
-      const tiltB = (v: V3) => rz(-0.55)(rx(-0.3)(v));
-      const satAngle = s.spin * 1.6;
-      const sat = tiltA([Math.cos(satAngle) * 1.72, 0.09, Math.sin(satAngle) * 1.72]);
-      const faces = [
-        ...sphere([0, 0, 0], 1, c.edge, 10, 20, 0.8),
-        ...ring(1.45, 1.95, 0.1, s.spin, tiltA, c.hi),
-        ...ring(2.2, 2.32, 0.06, -s.spin * 0.6, tiltB, c.edge, 48),
-        ...sphere(sat, 0.14, c.hi, 6, 8),
+      const view = viewOf({ yaw: s.yaw, pitch: s.pitch, scale: 66, cx: 200, cy: 160 });
+      const half = (segments: Segment[], front: boolean, stroke: string): Solid => ({
+        faces: segments.filter(({ mid }) => view.depth(...mid) >= 0 === front).flatMap(({ faces }) => faces),
+        at: [0, 0, 0],
+        stroke,
+      });
+      const at = tiltA([Math.cos(s.spin) * 1.72, 0.09, Math.sin(s.spin) * 1.72]);
+      const satellite: Solid = { faces: SATELLITE, at, stroke: c.hi };
+      const satelliteFront = view.depth(...at) >= 0;
+      // It rides on top of the ring: hidden by it when the ring is seen from below
+      const satelliteOver = view.depth(...RING_A_UP) >= 0;
+      const ringA = (front: boolean) => {
+        const parts = [half(RING_A, front, c.hi)];
+        if (satelliteFront === front) parts[satelliteOver ? "push" : "unshift"](satellite);
+        return parts;
+      };
+
+      // Nested round one centre, the parts need no sorting: whatever is wider
+      // is farther behind the globe and nearer in front of it
+      ctx.lineJoin = "round";
+      const order = [
+        half(RING_B, false, c.edge),
+        ...ringA(false),
+        { faces: GLOBE, at: [0, 0, 0], stroke: c.edge, width: 0.8 } as Solid,
+        ...ringA(true),
+        half(RING_B, true, c.edge),
       ];
-      paint(ctx, faces, cam, c.plate);
+      for (const solid of order) drawSolid(ctx, solid, view, c.plate);
+      return !still || p.active || Math.abs(pitchGoal - s.pitch) > 0.001;
     },
   );
   return <Canvas figRef={ref} label={label} className={className} />;
@@ -349,33 +392,40 @@ for (let i = 0; i < GRID; i++) {
   }
 }
 
-type Skyline = { lift: number[] };
+type Skyline = { lift: number[]; solids: Solid[] };
+
+const SKY_CAM: Cam = { yaw: 0.785, pitch: 0.55, scale: 40, cx: 200, cy: 250 };
+const SKY_VIEW = viewOf(SKY_CAM);
 
 export function SoftwareFigure({ className, label }: { className?: string; label: string }) {
   const ref = useCanvasFigure<Skyline>(
-    () => ({ lift: COLS.map(() => 0) }),
+    (c) => ({
+      lift: COLS.map(() => 0),
+      // Standing on the same ground, the columns sort by their feet
+      solids: COLS.map((col) => ({ faces: block(0.8, 1, 0.8), at: [(col.i - 2) * 1.15, 0, (col.j - 2) * 1.15], stroke: c.edge })),
+    }),
     (s, { ctx, p, t, dt, c, still }) => {
-      const cam: Cam = { yaw: 0.785, pitch: 0.55, scale: 40, cx: 200, cy: 250 };
-      const { rotate } = viewOf(cam);
       const k = 1 - Math.exp(-dt * 7);
-      const faces: Face[] = [];
+      let moving = false;
       COLS.forEach((col, n) => {
-        const x = (col.i - 2) * 1.15 - 0.4;
-        const z = (col.j - 2) * 1.15 - 0.4;
+        const [x, , z] = s.solids[n].at;
         let goal = 0;
         if (p.active) {
           // Distance on screen between the pointer and the column's foot
-          const [bx, by] = rotate([x + 0.4, 0, z + 0.4]);
-          const d = Math.hypot(cam.cx + bx * cam.scale - p.x, cam.cy - by * cam.scale - p.y);
+          const d = Math.hypot(SKY_VIEW.x(x, z) - p.x, SKY_VIEW.y(x, 0, z) - p.y);
           goal = clamp(1 - d / 110) * 2.2;
         } else if (!still) {
           goal = 0.45 + 0.45 * Math.sin(t * 1.4 - (col.i + col.j) * 0.75);
         }
+        if (Math.abs(goal - s.lift[n]) > 0.002) moving = true;
         s.lift[n] += (goal - s.lift[n]) * k;
-        const lit = s.lift[n] > 1.1;
-        faces.push(...block(x, 0, z, 0.8, col.base + s.lift[n], 0.8, lit ? c.hi : c.edge));
+        // Only the top moves: set every upper corner to the new height
+        const h = col.base + s.lift[n];
+        for (const face of s.solids[n].faces) for (const pt of face.pts) if (pt[1] > 0) pt[1] = h;
+        s.solids[n].stroke = s.lift[n] > 1.1 ? c.hi : c.edge;
       });
-      paint(ctx, faces, cam, c.plate);
+      paint(ctx, s.solids, SKY_CAM, c.plate);
+      return moving || (!still && !p.active);
     },
   );
   return <Canvas figRef={ref} label={label} className={className} />;
@@ -387,35 +437,41 @@ export function SoftwareFigure({ className, label }: { className?: string; label
 // corner block lifting out first. Nothing moves on its own: without the
 // pointer the cube stays as it was left.
 
-type Modular = { yaw: number; open: number };
+type Modular = { yaw: number; open: number; blocks: Solid[] };
+
+const CUBE = [-1, 0, 1];
+const CUBE_SIZE = 0.92;
 
 export function UiFigure({ className, label }: { className?: string; label: string }) {
   const ref = useCanvasFigure<Modular>(
-    () => ({ yaw: 0.785, open: 0.12 }),
+    (c) => {
+      const faces = block(CUBE_SIZE, CUBE_SIZE, CUBE_SIZE);
+      const blocks = CUBE.flatMap((i) => CUBE.flatMap((j) => CUBE.map((k): Solid => ({ faces, at: [0, 0, 0], stroke: i + j + k === 3 ? c.hi : c.edge }))));
+      return { yaw: 0.785, open: 0.12, blocks };
+    },
     (s, { ctx, p, dt, c }) => {
+      let moving = false;
       if (p.active) {
-        const k = 1 - Math.exp(-dt * 6);
-        s.yaw += (0.785 + (p.x / W - 0.5) * 1.8 - s.yaw) * k;
-        s.open += (clamp((p.y / H - 0.15) / 0.7) - s.open) * k;
+        const ease = 1 - Math.exp(-dt * 6);
+        const dYaw = 0.785 + (p.x / W - 0.5) * 1.8 - s.yaw;
+        const dOpen = clamp((p.y / H - 0.15) / 0.7) - s.open;
+        s.yaw += dYaw * ease;
+        s.open += dOpen * ease;
+        moving = Math.abs(dYaw) > 0.001 || Math.abs(dOpen) > 0.001;
       }
-      const cam: Cam = { yaw: s.yaw, pitch: 0.55, scale: 46, cx: 200, cy: 165 };
-      const size = 0.92;
       const step = 1 + s.open * 0.55;
-      const faces: Face[] = [];
-      for (let i = -1; i <= 1; i++) {
-        for (let j = -1; j <= 1; j++) {
-          for (let k = -1; k <= 1; k++) {
-            const corner = i === 1 && j === 1 && k === 1;
+      let n = 0;
+      for (const i of CUBE) {
+        for (const j of CUBE) {
+          for (const k of CUBE) {
             // The corner block leads: it lifts out ahead of the others
-            const lift = corner ? s.open * 1.1 : 0;
-            const x = i * step + (corner ? lift * 0.6 : 0) - size / 2;
-            const y = j * step + lift - size / 2;
-            const z = k * step + (corner ? lift * 0.6 : 0) - size / 2;
-            faces.push(...block(x, y, z, size, size, size, corner ? c.hi : c.edge));
+            const lift = i + j + k === 3 ? s.open * 1.1 : 0;
+            s.blocks[n++].at = [i * step + lift * 0.6, j * step + lift - CUBE_SIZE / 2, k * step + lift * 0.6];
           }
         }
       }
-      paint(ctx, faces, cam, c.plate);
+      paint(ctx, s.blocks, { yaw: s.yaw, pitch: 0.55, scale: 46, cx: 200, cy: 165 }, c.plate);
+      return moving;
     },
     "article",
   );
