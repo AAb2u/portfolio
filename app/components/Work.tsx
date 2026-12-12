@@ -9,6 +9,14 @@ const COLLAPSE_BZ = "cubic-bezier(0.36, 0, 0.66, 0)";
 
 const projects = [
   {
+    name: "MB Food",
+    desc: "Mexican street food restaurant with online ordering",
+    tags: "Web Design, Next.js, Motion",
+    year: "/26",
+    href: "https://mb-food.vercel.app/",
+    image: "/projects/MbFood.png",
+  },
+  {
     name: "Kloop",
     desc: "ERP for brands and distributors",
     tags: "SaaS, Web Design, Web Development",
